@@ -316,3 +316,6 @@ body{padding-bottom:10px}
 .ln .lb{padding-inline-end:.1em}
 @media (max-width:420px){ .top-row{gap:5px;padding:7px 7px} .ibtn img{width:36px;height:36px} .cbtn{width:33px;height:33px} .fsval{min-width:30px;height:33px} .where{font-size:.95rem;padding:7px 8px} }
 #fsVal{display:none !important}
+/* v10: Word-like justified halves (each line fills its column) */
+.ln .a,.ln .b{text-align:justify;text-align-last:justify}
+.h-body.measure .a,.h-body.measure .b{text-align:right;text-align-last:auto}

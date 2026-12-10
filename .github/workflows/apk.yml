@@ -1,0 +1,339 @@
+name: Build Android app
+
+# Builds the offline Android app (ترانيم) from the published site (release "site-latest")
+# and publishes it as a release of this repository. Runs by itself after every
+# "Publish website" run, or by hand from the Actions tab.
+on:
+  workflow_run:
+    workflows: ["Publish website"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the latest site
+        run: |
+          set -e
+          curl -fsSL -o site.zip "https://github.com/arhymns/arhymns.github.io/releases/download/site-latest/Hymns-site.zip"
+          unzip -q site.zip -d /tmp/site
+          SRC=$(dirname "$(find /tmp/site -name index.html | head -1)")
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+
+      - name: Write the Android project
+        env:
+          HYMNS_KEYSTORE: ${{ secrets.HYMNS_KEYSTORE }}
+        run: |
+          set -e
+          P=/tmp/app; A=$P/app/src/main; J=$A/java/io/github/arhymns
+          mkdir -p $J $A/assets/site $A/res/values
+          cp -r "$SRC/." $A/assets/site/
+          rm -f $A/assets/site/web.config
+          V=${GITHUB_RUN_NUMBER}
+          echo "VERSION=1.0.$V" >> "$GITHUB_ENV"
+
+          cat > $P/settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'Taranim'
+          include ':app'
+          EOF
+
+          cat > $P/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n' > $P/gradle.properties
+
+          # the signing key is kept as the repository secret HYMNS_KEYSTORE (base64), not in the code
+          if [ -z "$HYMNS_KEYSTORE" ]; then echo "::error::Add the secret HYMNS_KEYSTORE (Settings > Secrets and variables > Actions)"; exit 1; fi
+          KS_PASS="${HYMNS_KEYSTORE%%:*}"; echo "::add-mask::$KS_PASS"
+          echo "${HYMNS_KEYSTORE#*:}" | base64 -d > $P/app/hymns.keystore
+          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+
+          cat > $P/app/build.gradle <<EOF
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'io.github.arhymns'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'io.github.arhymns'
+                  minSdk 21
+                  targetSdk 34
+                  versionCode $V
+                  versionName '1.0.$V'
+              }
+              signingConfigs {
+                  release {
+                      storeFile file('hymns.keystore')
+                      storePassword System.getenv('KS_PASS')
+                      keyAlias 'hymns'
+                      keyPassword System.getenv('KS_PASS')
+                  }
+              }
+              buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+              lint { checkReleaseBuilds false; abortOnError false }
+          }
+          EOF
+
+          cat > $A/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme"
+                  android:supportsRtl="true" android:allowBackup="true">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > $A/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources><string name="app_name">ترانيم</string></resources>
+          EOF
+
+          cat > $A/res/values/styles.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+                  <item name="android:statusBarColor">#123a7a</item>
+                  <item name="android:windowBackground">@android:color/white</item>
+              </style>
+          </resources>
+          EOF
+
+          pip install --quiet pillow
+          python3 - "$SRC/icon-512.png" "$A/res" <<'PY'
+          import sys, os
+          from PIL import Image
+          im = Image.open(sys.argv[1]).convert('RGBA')
+          for d, s in (('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)):
+              os.makedirs(f'{sys.argv[2]}/mipmap-{d}', exist_ok=True)
+              im.resize((s, s), Image.LANCZOS).save(f'{sys.argv[2]}/mipmap-{d}/ic_launcher.png')
+          PY
+
+          cat > $J/MainActivity.java <<'EOF'
+          package io.github.arhymns;
+
+          import android.app.Activity;
+          import android.content.ActivityNotFoundException;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.Window;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.FrameLayout;
+          import java.io.InputStream;
+          import java.util.HashMap;
+          import java.util.Map;
+
+          /** Shows the hymns site from the app's own files, as if it were https://arhymns.github.io/ */
+          public class MainActivity extends Activity {
+              static final String HOST = "arhymns.github.io";
+              WebView web; WebChromeClient chrome;
+              View fullView; WebChromeClient.CustomViewCallback fullCb;
+
+              static String mime(String p) {
+                  String e = p.substring(p.lastIndexOf('.') + 1).toLowerCase();
+                  switch (e) {
+                      case "html": return "text/html";
+                      case "js": return "application/javascript";
+                      case "css": return "text/css";
+                      case "png": return "image/png";
+                      case "jpg": case "jpeg": return "image/jpeg";
+                      case "woff2": return "font/woff2";
+                      case "json": return "application/json";
+                      case "txt": return "text/plain";
+                      default: return "application/octet-stream";
+                  }
+              }
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  web = new WebView(this);
+                  web.setBackgroundColor(Color.WHITE);
+                  setContentView(web);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setTextZoom(100);
+                  web.addJavascriptInterface(new Bridge(this, web), "AndroidPrint");
+                  chrome = new WebChromeClient() {
+                      @Override public void onShowCustomView(View v, CustomViewCallback cb) {
+                          fullView = v; fullCb = cb;
+                          ((FrameLayout) getWindow().getDecorView()).addView(v, new FrameLayout.LayoutParams(-1, -1));
+                          getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                      }
+                      @Override public void onHideCustomView() {
+                          if (fullView != null) ((FrameLayout) getWindow().getDecorView()).removeView(fullView);
+                          fullView = null; if (fullCb != null) fullCb.onCustomViewHidden();
+                          getWindow().getDecorView().setSystemUiVisibility(0);
+                      }
+                  };
+                  web.setWebChromeClient(chrome);
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if (!HOST.equals(u.getHost())) return null;
+                          String path = u.getPath();
+                          if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
+                          try {
+                              InputStream in = getAssets().open("site" + Uri.decode(path));
+                              Map<String, String> h = new HashMap<>();
+                              h.put("Access-Control-Allow-Origin", "*");
+                              String m = mime(path);
+                              return new WebResourceResponse(m, m.startsWith("text") || m.contains("javascript") ? "utf-8" : null, 200, "OK", h, in);
+                          } catch (Exception e) {
+                              return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<String, String>(), null);
+                          }
+                      }
+                      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if (HOST.equals(u.getHost())) return false;
+                          try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException e) { }
+                          return true;
+                      }
+                  });
+                  if (b != null) web.restoreState(b); else web.loadUrl("https://" + HOST + "/index.html");
+              }
+
+              @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); web.saveState(o); }
+
+              @Override public void onBackPressed() {
+                  if (fullView != null) { chrome.onHideCustomView(); return; }
+                  if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+              }
+          }
+          EOF
+
+          cat > $J/Bridge.java <<'EOF'
+          package io.github.arhymns;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.print.PrintAttributes;
+          import android.print.PrintManager;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import android.widget.Toast;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
+          /** Lets the page copy, share, print and save files through Android. */
+          public class Bridge {
+              private final Activity a; private final WebView web;
+              public Bridge(Activity a, WebView web) { this.a = a; this.web = web; }
+
+              @JavascriptInterface public void copy(final String text) {
+                  a.runOnUiThread(new Runnable() { public void run() {
+                      ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                      cm.setPrimaryClip(ClipData.newPlainText("hymn", text));
+                  }});
+              }
+
+              @JavascriptInterface public void share(final String text) {
+                  a.runOnUiThread(new Runnable() { public void run() {
+                      Intent i = new Intent(Intent.ACTION_SEND); i.setType("text/plain"); i.putExtra(Intent.EXTRA_TEXT, text);
+                      a.startActivity(Intent.createChooser(i, "مشاركة"));
+                  }});
+              }
+
+              @JavascriptInterface public void print(final String name) {
+                  a.runOnUiThread(new Runnable() { public void run() {
+                      PrintManager pm = (PrintManager) a.getSystemService(Context.PRINT_SERVICE);
+                      String job = (name == null || name.isEmpty()) ? "Hymn" : name;
+                      pm.print(job, web.createPrintDocumentAdapter(job), new PrintAttributes.Builder().build());
+                  }});
+              }
+
+              @JavascriptInterface public void saveFile(final String name, final String b64, final String mime) {
+                  a.runOnUiThread(new Runnable() { public void run() {
+                      try {
+                          byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                          if (Build.VERSION.SDK_INT >= 29) {
+                              ContentValues v = new ContentValues();
+                              v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                              v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                              v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                              Uri uri = a.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                              OutputStream os = a.getContentResolver().openOutputStream(uri);
+                              os.write(data); os.close();
+                              Toast.makeText(a, "تم الحفظ في التنزيلات: " + name, Toast.LENGTH_LONG).show();
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(uri, mime);
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              try { a.startActivity(Intent.createChooser(i, name)); } catch (Exception e) { }
+                          } else {
+                              File f = new File(a.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), name);
+                              FileOutputStream os = new FileOutputStream(f);
+                              os.write(data); os.close();
+                              Toast.makeText(a, "تم الحفظ: " + f.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                          }
+                      } catch (Exception e) {
+                          Toast.makeText(a, "تعذّر حفظ الملف", Toast.LENGTH_LONG).show();
+                      }
+                  }});
+              }
+          }
+          EOF
+          find $P -maxdepth 3 -not -path '*/assets/*' | sort
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        working-directory: /tmp/app
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: |
+          mkdir -p out
+          cp /tmp/app/app/build/outputs/apk/release/app-release.apk "out/Taranim-v${VERSION}.apk"
+          ls -la out
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-v${{ env.VERSION }}
+          name: ترانيم – تطبيق أندرويد v${{ env.VERSION }}
+          make_latest: true
+          body: |
+            تطبيق «ترانيم» لأندرويد – يعمل بدون إنترنت.
+            حمّل ملف Taranim-v${{ env.VERSION }}.apk وثبّته.
+          files: out/Taranim-v${{ env.VERSION }}.apk

@@ -204,6 +204,7 @@ jobs:
                               String m = mime(path);
                               return new WebResourceResponse(m, m.startsWith("text") || m.contains("javascript") ? "utf-8" : null, 200, "OK", h, in);
                           } catch (Exception e) {
+                              if (path.lastIndexOf('.') < path.lastIndexOf('/')) { try { return new WebResourceResponse("text/html", "utf-8", 200, "OK", new HashMap<String, String>(), getAssets().open("site/index.html")); } catch (Exception e2) { } }
                               return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<String, String>(), null);
                           }
                       }
@@ -341,3 +342,9 @@ jobs:
           files: |
             out/Taranim-v${{ env.VERSION }}.apk
             out/Hymns-site.zip
+
+      - name: Keep only the newest APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep '^apk-v' | grep -vx "apk-v${VERSION}" | while read t; do gh release delete "$t" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; done || true

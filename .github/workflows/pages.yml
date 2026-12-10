@@ -41,6 +41,7 @@ jobs:
           SRC=$(dirname "$(find /tmp/site -name index.html | head -1)")
           # files in overrides/ replace the ones in the zip (small fixes without uploading a new zip)
           if [ -d overrides ]; then cp -r overrides/. "$SRC/"; rm -f /tmp/Hymns-site.zip; (cd /tmp/site && zip -qr /tmp/Hymns-site.zip .); echo "Applied overrides:"; ls overrides; fi
+          echo "SITE_ZIP=$ZIP" >> "$GITHUB_ENV"
           mkdir -p _site && cp -r "$SRC/." _site/
           rm -f _site/web.config
           ls -la _site
@@ -112,3 +113,17 @@ jobs:
 
       - id: deployment
         uses: actions/deploy-pages@v4
+
+      # Keeps the repo like the others (one site zip): any overrides/ files are merged
+      # into the zip above, then the overrides/ folder is removed.
+      - name: Fold overrides into the site zip
+        if: hashFiles('overrides/**') != ''
+        run: |
+          set -e
+          cp /tmp/Hymns-site.zip "$SITE_ZIP"
+          git rm -rq overrides
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add "$SITE_ZIP"
+          git commit -m "Merge overrides into $SITE_ZIP"
+          git push

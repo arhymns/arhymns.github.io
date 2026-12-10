@@ -61,10 +61,13 @@ jobs:
           h = h.replace('<link rel="icon" type="image/png" href="favicon.png">',
               '<link rel="icon" type="image/png" sizes="64x64" href="data:image/png;base64,' + b64('favicon.png') + '">\n<link rel="icon" type="image/png" sizes="192x192" href="' + i192 + '">')
           h = h.replace('<link rel="apple-touch-icon" href="icon-192.png">', '<link rel="apple-touch-icon" href="' + i192 + '">')
-          h = re.sub(r'src="([A-Za-z0-9_\-]+\.png)"', lambda m: 'src="data:image/png;base64,' + b64(m.group(1)) + '"', h)
-          h = re.sub(r'<script src="hymns\.js[^"]*"></script>', lambda m: '<script>' + r('hymns.js').replace('</script', '<\\/script') + '</script>', h)
-          h = re.sub(r'<script src="app\.js[^"]*"></script>', lambda m: '<script>' + r('app.js') + '</script>', h)
-          assert 'src="' not in h.split('<body>')[1].replace('src="data:', ''), 'a file was not embedded'
+          import os, json
+          mime = lambda f: 'image/png' if f.lower().endswith('.png') else 'image/jpeg'
+          h = re.sub(r'src="((?:images/)?[A-Za-z0-9_\-]+\.(?:png|jpg))"', lambda m: 'src="data:' + mime(m.group(1)) + ';base64,' + b64(m.group(1)) + '"', h)
+          imgs = {f: 'data:' + mime(f) + ';base64,' + b64('images/' + f) for f in sorted(os.listdir(d + 'images'))} if os.path.isdir(d + 'images') else {}
+          h = re.sub(r'<script src="app\.js', lambda m: '<script>window.HYMN_IMG=' + json.dumps(imgs) + ';</script>\n<script src="app.js', h, count=1)
+          h = re.sub(r'<script src="([A-Za-z0-9_.\-]+\.js)[^"]*"(?: defer)?></script>', lambda m: '<script>' + r(m.group(1)).replace('</script', '<\\/script') + '</script>', h)
+          assert not re.search(r'\ssrc="(?!data:)', re.sub(r'<script>.*?</script>', '', h, flags=re.S)), 'a file was not embedded'
           open(o + 'Hymns.html', 'w', encoding='utf-8').write(h)
           Image.open(d + 'icon-512.png').convert('RGBA').save(o + 'Hymns.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
           vbs = '\r\n'.join([
@@ -84,7 +87,7 @@ jobs:
             'ترانيم', '',
             '1. فك الضغط وضع مجلد Hymns-HTML في مكان ثابت (مثل المستندات).',
             '2. اضغط مرتين على "Create desktop shortcut.vbs"',
-            '   فيظهر على سطح المكتب اختصار «ترانيم» بأيقونة القيثارة.',
+            '   فيظهر على سطح المكتب اختصار «ترانيم» بأيقونة رئيس الملائكة ميخائيل.',
             '3. Hymns.html يعمل وحده بدون إنترنت في أي متصفح.', '',
             'على أندرويد: افتح الملف في Chrome ثم "إضافة إلى الشاشة الرئيسية".', '']))
           PY

@@ -1,0 +1,109 @@
+name: Publish website
+
+# Publishes the uploaded site zip (any name ending in .zip) at https://arhymns.github.io/
+# and saves it as the release "site-latest" (used for the Android app and IIS),
+# together with the single-file HTML version (Hymns-HTML.zip).
+# ترانيم – Arabic Hymns
+on:
+  push:
+    branches: [ main ]
+    paths: [ '**.zip', '.github/workflows/pages.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unpack the newest site zip
+        run: |
+          set -e
+          ZIP=$(git log -1 --name-only --pretty=format: -- '*.zip' | grep -i '\.zip$' | while read f; do [ -f "$f" ] && echo "$f"; done | head -1)
+          [ -n "$ZIP" ] || ZIP=$(ls *.zip | head -1)
+          echo "Using: $ZIP"
+          cp "$ZIP" /tmp/Hymns-site.zip
+          unzip -q /tmp/Hymns-site.zip -d /tmp/site
+          SRC=$(dirname "$(find /tmp/site -name index.html | head -1)")
+          mkdir -p _site && cp -r "$SRC/." _site/
+          rm -f _site/web.config
+          ls -la _site
+
+      - name: Build the single-file HTML package (with app icon + desktop shortcut)
+        run: |
+          set -e
+          pip install --quiet pillow
+          mkdir -p /tmp/html/Hymns-HTML
+          python3 - "$(dirname "$(find /tmp/site -name index.html | head -1)")" /tmp/html/Hymns-HTML <<'PY'
+          import base64, re, sys
+          from PIL import Image
+          d, o = sys.argv[1] + '/', sys.argv[2] + '/'
+          r = lambda f: open(d + f, encoding='utf-8').read()
+          b64 = lambda f: base64.b64encode(open(d + f, 'rb').read()).decode()
+          css = re.sub(r'url\((fonts/[^)]+)\)', lambda m: 'url(data:font/woff2;base64,' + b64(m.group(1)) + ')', r('app.css'))
+          i192 = 'data:image/png;base64,' + b64('icon-192.png')
+          h = r('index.html')
+          h = re.sub(r'<link rel="stylesheet" href="app\.css[^"]*">', lambda m: '<style>' + css + '</style>', h)
+          h = h.replace('<link rel="icon" type="image/png" href="favicon.png">',
+              '<link rel="icon" type="image/png" sizes="64x64" href="data:image/png;base64,' + b64('favicon.png') + '">\n<link rel="icon" type="image/png" sizes="192x192" href="' + i192 + '">')
+          h = h.replace('<link rel="apple-touch-icon" href="icon-192.png">', '<link rel="apple-touch-icon" href="' + i192 + '">')
+          h = re.sub(r'src="([A-Za-z0-9_\-]+\.png)"', lambda m: 'src="data:image/png;base64,' + b64(m.group(1)) + '"', h)
+          h = re.sub(r'<script src="hymns\.js[^"]*"></script>', lambda m: '<script>' + r('hymns.js').replace('</script', '<\\/script') + '</script>', h)
+          h = re.sub(r'<script src="app\.js[^"]*"></script>', lambda m: '<script>' + r('app.js') + '</script>', h)
+          assert 'src="' not in h.split('<body>')[1].replace('src="data:', ''), 'a file was not embedded'
+          open(o + 'Hymns.html', 'w', encoding='utf-8').write(h)
+          Image.open(d + 'icon-512.png').convert('RGBA').save(o + 'Hymns.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+          vbs = '\r\n'.join([
+            "' Creates a desktop shortcut with the app icon",
+            'Set sh = CreateObject("WScript.Shell")',
+            'Set fso = CreateObject("Scripting.FileSystemObject")',
+            'here = fso.GetParentFolderName(WScript.ScriptFullName)',
+            'Set lnk = sh.CreateShortcut(sh.SpecialFolders("Desktop") & "\\ترانيم.lnk")',
+            'lnk.TargetPath = here & "\\Hymns.html"',
+            'lnk.WorkingDirectory = here',
+            'lnk.IconLocation = here & "\\Hymns.ico, 0"',
+            'lnk.Description = "ترانيم"',
+            'lnk.Save',
+            'MsgBox "تم إنشاء اختصار «ترانيم» على سطح المكتب.", 64, "ترانيم"', ''])
+          open(o + 'Create desktop shortcut.vbs', 'w', encoding='utf-16').write(vbs)
+          open(o + 'README.txt', 'w', encoding='utf-8-sig').write('\r\n'.join([
+            'ترانيم', '',
+            '1. فك الضغط وضع مجلد Hymns-HTML في مكان ثابت (مثل المستندات).',
+            '2. اضغط مرتين على "Create desktop shortcut.vbs"',
+            '   فيظهر على سطح المكتب اختصار «ترانيم» بأيقونة القيثارة.',
+            '3. Hymns.html يعمل وحده بدون إنترنت في أي متصفح.', '',
+            'على أندرويد: افتح الملف في Chrome ثم "إضافة إلى الشاشة الرئيسية".', '']))
+          PY
+          cd /tmp/html && zip -qr Hymns-HTML.zip Hymns-HTML
+          cp Hymns-HTML/Hymns.html "$GITHUB_WORKSPACE/_site/Hymns.html"
+          ls -la /tmp/html /tmp/html/Hymns-HTML
+
+      - name: Save the zip as release site-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete site-latest --yes --cleanup-tag || true
+          gh release create site-latest /tmp/Hymns-site.zip /tmp/html/Hymns-HTML.zip /tmp/html/Hymns-HTML/Hymns.html --title "Latest website files (IIS zip) + single-file HTML" --notes "Hymns-site.zip: same files as https://arhymns.github.io/ - unzip into an IIS site folder. Hymns-HTML.zip: one offline HTML file with the app icon and a desktop-shortcut maker. Hymns.html: the HTML file alone (also at https://arhymns.github.io/Hymns.html)."
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

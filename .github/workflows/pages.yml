@@ -7,7 +7,7 @@ name: Publish website
 on:
   push:
     branches: [ main ]
-    paths: [ '**.zip', '.github/workflows/pages.yml' ]
+    paths: [ '**.zip', 'overrides/**', '.github/workflows/pages.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +39,8 @@ jobs:
           cp "$ZIP" /tmp/Hymns-site.zip
           unzip -q /tmp/Hymns-site.zip -d /tmp/site
           SRC=$(dirname "$(find /tmp/site -name index.html | head -1)")
+          # files in overrides/ replace the ones in the zip (small fixes without uploading a new zip)
+          if [ -d overrides ]; then cp -r overrides/. "$SRC/"; rm -f /tmp/Hymns-site.zip; (cd /tmp/site && zip -qr /tmp/Hymns-site.zip .); echo "Applied overrides:"; ls overrides; fi
           mkdir -p _site && cp -r "$SRC/." _site/
           rm -f _site/web.config
           ls -la _site

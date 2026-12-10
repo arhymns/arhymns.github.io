@@ -9,7 +9,7 @@
   /* ---------- helpers ---------- */
   var AD = '٠١٢٣٤٥٦٧٨٩';
   function ar(n) { return String(n).replace(/[0-9]/g, function (d) { return AD[d]; }); }
-  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function esc(s) { return ar(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   var TASH = /[ً-ٰٟۖ-ۭـ]/g;
   function norm(s) {
     return s.replace(TASH, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
@@ -100,7 +100,7 @@
 
   /* ---------- hymn ---------- */
   function lineHtml(s, q, lab) {
-    var p = s.split('\t'), lb = '<span class="lb">' + esc(lab || '') + '</span>';
+    var p = s.split('\t'), lb = '<span class="lb">' + esc(ar(lab || '')) + '</span>';
     if (p.length > 1) return '<div class="ln">' + lb + '<span class="a">' + hl(p[0], q) + '</span><span class="b">' + hl(p[1], q) + '</span></div>';
     return '<div class="ln">' + lb + '<span class="c">' + hl(p[0], q) + '</span></div>';
   }
@@ -152,13 +152,13 @@
   /* ---------- text for copy / print ---------- */
   function blockText(bl) {
     if (bl.n) return '(' + bl.n.replace(/^\(|\)$/g, '') + ')';
-    if (bl.p) return plain(bl.p);
-    var t = plain(bl[1].map(function (l) { return l.split('\t').join('\n'); }).join('\n'));
+    if (bl.p) return ar(plain(bl.p));
+    var t = ar(plain(bl[1].map(function (l) { return l.split('\t').join('\n'); }).join('\n')));
     return bl[0] === 'ق' ? 'القرار:\n' + t : t;
   }
   function hymnText(id, idxs, withTitle) {
     var hy = ALL[id].h, parts = [];
-    if (withTitle) parts.push('«' + hy[0] + '»');
+    if (withTitle) parts.push('«' + ar(hy[0]) + '»');
     hy[3].forEach(function (bl, i) { if (!idxs || idxs.indexOf(i) >= 0) parts.push(blockText(bl)); });
     return parts.join('\n\n');
   }
@@ -181,7 +181,7 @@
       if (bl.n) { h += '<div class="pm">' + esc(bl.n) + '</div>'; return; }
       if (bl.p) { h += '<p class="pst">' + bl.p + '</p>'; return; }
       h += '<div class="pst' + (bl[0] === 'ق' ? ' ch' : '') + '">' + (bl[0] ? '<div class="plab">' + labName(bl[0]) + '</div>' : '') +
-        bl[1].map(function (l) { var p = l.split('\t'); return p.length > 1 ? '<div class="pln"><span>' + p[0] + '</span><span>' + p[1] + '</span></div>' : '<div class="pln one">' + p[0] + '</div>'; }).join('') + '</div>';
+        bl[1].map(function (l) { var p = l.split('\t'); return p.length > 1 ? '<div class="pln"><span>' + ar(p[0]) + '</span><span>' + ar(p[1]) + '</span></div>' : '<div class="pln one">' + ar(p[0]) + '</div>'; }).join('') + '</div>';
     });
     h += '<div class="pby">' + APP + (CREDIT ? ' · ' + esc(CREDIT) : '') + '</div>';
     $('printArea').innerHTML = h;
@@ -294,7 +294,7 @@
       if (tagAt[j]) { if (open) { out += '</mark>'; open = false; } out += tagAt[j].join(''); }
       if (j === chars.length) break;
       if (marks[j] && !open) { out += '<mark>'; open = true; } else if (!marks[j] && open) { out += '</mark>'; open = false; }
-      out += esc(chars[j]);
+      out += esc(ar(chars[j]));
     }
     return out + (open ? '</mark>' : '');
   }
@@ -389,10 +389,10 @@
     if (s.title) {
       h = '<div class="p-ttl">' + esc(hy[0]) + '</div>' + (hy[1].length ? '<div class="p-tune">♪ ' + esc(hy[1].join(' · ')) + '</div>' : '');
     } else if (s.p) {
-      h = s.p;
+      h = ar(s.p);
     } else {
       h = (s.lab ? '<div class="p-lab">' + labName(s.lab) + '</div>' : '') +
-        s.lines.map(function (l) { var p = l.split('\t'); return '<span class="pl"><span class="pa">' + p[0] + '</span>' + (p[1] ? '<span class="pb">' + p[1] + '</span>' : '') + '</span>'; }).join('');
+        s.lines.map(function (l) { var p = l.split('\t'); return '<span class="pl"><span class="pa">' + ar(p[0]) + '</span>' + (p[1] ? '<span class="pb">' + ar(p[1]) + '</span>' : '') + '</span>'; }).join('');
     }
     el.innerHTML = h;
     $('pCount').textContent = ar(P.i + 1) + ' من ' + ar(P.slides.length);
@@ -503,7 +503,7 @@
         var toks = hv.split(/(<\/?(?:b|sup)>)/), b = false, s = false;
         toks.forEach(function (t) {
           if (t === '<b>') b = true; else if (t === '</b>') b = false; else if (t === '<sup>') s = true; else if (t === '</sup>') s = false;
-          else if (t) runs.push({ text: t, options: { bold: b, superscript: s } });
+          else if (t) runs.push({ text: ar(t), options: { bold: b, superscript: s } });
         });
         if (hi < halves.length - 1) runs.push({ text: '\u2003\u2003', options: {} });
       });

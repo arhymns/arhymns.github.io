@@ -325,6 +325,7 @@ jobs:
         run: |
           mkdir -p out
           cp /tmp/app/app/build/outputs/apk/release/app-release.apk "out/Taranim-v${VERSION}.apk"
+          cp site.zip out/Hymns-site.zip
           ls -la out
 
       - name: Publish release
@@ -336,4 +337,7 @@ jobs:
           body: |
             تطبيق «ترانيم» لأندرويد – يعمل بدون إنترنت.
             حمّل ملف Taranim-v${{ env.VERSION }}.apk وثبّته.
-          files: out/Taranim-v${{ env.VERSION }}.apk
+            Hymns-site.zip: ملفات الموقع نفسها لتركيبها على IIS.
+          files: |
+            out/Taranim-v${{ env.VERSION }}.apk
+            out/Hymns-site.zip

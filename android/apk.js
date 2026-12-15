@@ -31,7 +31,14 @@
   var fab = document.createElement('div'); fab.className = 'apk-fab';
   var fsBtn = document.createElement('button'); fsBtn.innerHTML = ICON_IN; fsBtn.title = 'ملء الشاشة'; fsBtn.setAttribute('aria-label', 'ملء الشاشة');
   var fontBtn = document.createElement('button'); fontBtn.textContent = 'Aa'; fontBtn.title = 'إعدادات الخط'; fontBtn.setAttribute('aria-label', 'إعدادات الخط');
-  fab.appendChild(fsBtn); fab.appendChild(fontBtn); document.body.appendChild(fab);
+  var ICON_ROT = '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M2 12a8 8 0 0 1 3-6M22 12a8 8 0 0 1-3 6M3 4l2 2-2.5 1.2M21 20l-2-2 2.5-1.2"/></svg>';
+  var rotBtn = document.createElement('button'); rotBtn.className = 'apk-rot'; rotBtn.innerHTML = ICON_ROT; rotBtn.title = 'تدوير الشاشة (اضغط مطولاً للتدوير التلقائي)'; rotBtn.setAttribute('aria-label', 'تدوير الشاشة');
+  fab.appendChild(fsBtn); fab.appendChild(rotBtn); fab.appendChild(fontBtn); document.body.appendChild(fab);
+  // rotation buttons also show during presentations
+  var st = document.createElement('style');
+  st.textContent = 'html.apk-pres .apk-fab{display:flex!important;z-index:120}html.apk-pres .apk-fab button:not(.apk-rot){display:none}' +
+    '.apk-fab button.apk-rot.lock{box-shadow:0 0 0 2px #ffd77a,0 3px 10px rgba(0,0,0,.3)}';
+  document.head.appendChild(st);
   var savedY = parseFloat(get('fabY', 'NaN')); if (!isNaN(savedY)) fab.style.bottom = Math.max(10, Math.min(window.innerHeight - 120, savedY)) + 'px';
 
   // drag the buttons up/down; a short tap is a click
@@ -45,6 +52,23 @@
   fab.addEventListener('touchend', function () { if (moved) put('fabY', parseFloat(fab.style.bottom)); drag = null; setTimeout(function () { moved = false; }, 0); });
   fsBtn.addEventListener('click', function (e) { if (moved) return; e.stopPropagation(); setFs(!fs); });
   fontBtn.addEventListener('click', function (e) { if (moved) return; e.stopPropagation(); panel.hidden = !panel.hidden; panel.style.bottom = getComputedStyle(fab).bottom; sync(); });
+
+  /* ---------- rotate the screen: tap = portrait/landscape, long press = automatic ---------- */
+  var rot = get('rot', '');
+  function setRot(m, tell) {
+    rot = m; put('rot', m); rotBtn.classList.toggle('lock', !!m);
+    if (A.setOrientation) A.setOrientation(m);
+    if (tell) showTip(m === 'land' ? 'عرض أفقي' : m === 'port' ? 'عرض رأسي' : 'تدوير تلقائي');
+    setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 400);
+  }
+  var lp = null, longDone = false;
+  rotBtn.addEventListener('touchstart', function () { longDone = false; lp = setTimeout(function () { longDone = true; setRot('', true); }, 600); }, { passive: true });
+  rotBtn.addEventListener('touchend', function () { clearTimeout(lp); });
+  rotBtn.addEventListener('touchmove', function () { clearTimeout(lp); }, { passive: true });
+  rotBtn.addEventListener('click', function (e) {
+    e.stopPropagation(); if (moved || longDone) return;
+    setRot(window.innerWidth > window.innerHeight ? 'port' : 'land', true);
+  });
 
   /* ---------- font panel ---------- */
   var O = {
@@ -137,4 +161,5 @@
   if (pres && window.MutationObserver) new MutationObserver(function () { root.classList.toggle('apk-pres', presOpen()); awake(); }).observe(pres, { attributes: true, attributeFilter: ['hidden'] });
 
   apply();
+  if (rot) setRot(rot, false);
 })();

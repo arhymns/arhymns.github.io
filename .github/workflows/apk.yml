@@ -7,6 +7,9 @@ on:
   workflow_run:
     workflows: ["Publish website"]
     types: [completed]
+  push:
+    branches: [ main ]
+    paths: [ 'android/**', '.github/workflows/apk.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +39,10 @@ jobs:
           mkdir -p $J $A/assets/site $A/res/values
           cp -r "$SRC/." $A/assets/site/
           rm -f $A/assets/site/web.config
+          # app-only extras (floating full-screen button, font options, pinch zoom) – not on the website
+          cp android/apk.js android/apk.css $A/assets/site/
+          sed -i 's#</head>#<link rel="stylesheet" href="apk.css">\n</head>#; s#</body>#<script src="apk.js"></script>\n</body>#' $A/assets/site/index.html
+          grep -q 'apk.js' $A/assets/site/index.html
           V=${GITHUB_RUN_NUMBER}
           echo "VERSION=1.0.$V" >> "$GITHUB_ENV"
 
@@ -136,6 +143,7 @@ jobs:
           import android.os.Bundle;
           import android.view.View;
           import android.view.Window;
+          import android.view.WindowManager;
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceRequest;
           import android.webkit.WebResourceResponse;
@@ -152,6 +160,24 @@ jobs:
               static final String HOST = "arhymns.github.io";
               WebView web; WebChromeClient chrome;
               View fullView; WebChromeClient.CustomViewCallback fullCb;
+              boolean appFull = false;   // the floating full-screen button
+              static final int IMMERSIVE = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                  | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+
+              void setAppFull(boolean on) {
+                  appFull = on;
+                  getWindow().getDecorView().setSystemUiVisibility(on ? IMMERSIVE : 0);
+                  if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                  else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+              }
+              void keepAwake(boolean on) {
+                  if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              }
+              @Override public void onWindowFocusChanged(boolean f) {
+                  super.onWindowFocusChanged(f);
+                  if (f && (appFull || fullView != null)) getWindow().getDecorView().setSystemUiVisibility(IMMERSIVE);
+              }
 
               static String mime(String p) {
                   String e = p.substring(p.lastIndexOf('.') + 1).toLowerCase();
@@ -182,12 +208,13 @@ jobs:
                       @Override public void onShowCustomView(View v, CustomViewCallback cb) {
                           fullView = v; fullCb = cb;
                           ((FrameLayout) getWindow().getDecorView()).addView(v, new FrameLayout.LayoutParams(-1, -1));
-                          getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                          getWindow().getDecorView().setSystemUiVisibility(IMMERSIVE);
+                          keepAwake(true);
                       }
                       @Override public void onHideCustomView() {
                           if (fullView != null) ((FrameLayout) getWindow().getDecorView()).removeView(fullView);
                           fullView = null; if (fullCb != null) fullCb.onCustomViewHidden();
-                          getWindow().getDecorView().setSystemUiVisibility(0);
+                          getWindow().getDecorView().setSystemUiVisibility(appFull ? IMMERSIVE : 0);
                       }
                   };
                   web.setWebChromeClient(chrome);
@@ -222,6 +249,7 @@ jobs:
 
               @Override public void onBackPressed() {
                   if (fullView != null) { chrome.onHideCustomView(); return; }
+                  if (appFull) { web.evaluateJavascript("window.apkExitFs&&apkExitFs()", null); return; }
                   if (web.canGoBack()) web.goBack(); else super.onBackPressed();
               }
           }
@@ -250,7 +278,7 @@ jobs:
           import java.io.FileOutputStream;
           import java.io.OutputStream;
 
-          /** Lets the page copy, share, print and save files through Android. */
+          /** Lets the page copy, share, print, save files, go full screen and keep the screen on through Android. */
           public class Bridge {
               private final Activity a; private final WebView web;
               public Bridge(Activity a, WebView web) { this.a = a; this.web = web; }
@@ -260,6 +288,14 @@ jobs:
                       ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
                       cm.setPrimaryClip(ClipData.newPlainText("hymn", text));
                   }});
+              }
+
+              @JavascriptInterface public void setFullscreen(final boolean on) {
+                  a.runOnUiThread(new Runnable() { public void run() { ((MainActivity) a).setAppFull(on); }});
+              }
+
+              @JavascriptInterface public void keepAwake(final boolean on) {
+                  a.runOnUiThread(new Runnable() { public void run() { ((MainActivity) a).keepAwake(on); }});
               }
 
               @JavascriptInterface public void share(final String text) {
@@ -322,9 +358,41 @@ jobs:
         working-directory: /tmp/app
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
+      - name: Offline PC folder (single HTML + icon + desktop-shortcut .bat)
+        run: |
+          set -e
+          curl -fsSL -o /tmp/html.zip "https://github.com/arhymns/arhymns.github.io/releases/download/site-latest/Hymns-HTML.zip"
+          mkdir -p /tmp/pc && unzip -q /tmp/html.zip -d /tmp/pc
+          D=$(dirname "$(find /tmp/pc -name Hymns.html | head -1)")
+          rm -f "$D"/*.vbs
+          python3 - "$D" <<'PY'
+          import base64, sys
+          d = sys.argv[1] + '/'
+          ps = '\n'.join([
+            '$here = $env:HYMNS_HERE.TrimEnd([char]92)',
+            '$sh = New-Object -ComObject WScript.Shell',
+            '$lnk = $sh.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath("Desktop"), "ترانيم.lnk"))',
+            '$lnk.TargetPath = Join-Path $here "Hymns.html"',
+            '$lnk.WorkingDirectory = $here',
+            '$lnk.IconLocation = (Join-Path $here "Hymns.ico") + ",0"',
+            '$lnk.Description = "ترانيم"',
+            '$lnk.Save()',
+            'Add-Type -AssemblyName System.Windows.Forms',
+            '[void][System.Windows.Forms.MessageBox]::Show("تم إنشاء اختصار «ترانيم» على سطح المكتب.", "ترانيم")'])
+          enc = base64.b64encode(ps.encode('utf-16-le')).decode()
+          bat = '\r\n'.join(['@echo off', 'rem Creates a desktop shortcut to Hymns.html with the app icon',
+            'set "HYMNS_HERE=%~dp0"', 'powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + enc, ''])
+          open(d + 'Create desktop shortcut.bat', 'w', encoding='ascii', newline='').write(bat)
+          t = open(d + 'README.txt', encoding='utf-8-sig').read().replace('Create desktop shortcut.vbs', 'Create desktop shortcut.bat')
+          open(d + 'README.txt', 'w', encoding='utf-8-sig').write(t)
+          PY
+          (cd "$(dirname "$D")" && zip -qr /tmp/Hymns-PC.zip "$(basename "$D")")
+          unzip -l /tmp/Hymns-PC.zip
+
       - name: Name the APK
         run: |
           mkdir -p out
+          cp /tmp/Hymns-PC.zip out/Hymns-PC.zip
           cp /tmp/app/app/build/outputs/apk/release/app-release.apk "out/Taranim-v${VERSION}.apk"
           cp site.zip out/Hymns-site.zip
           ls -la out
@@ -338,9 +406,11 @@ jobs:
           body: |
             تطبيق «ترانيم» لأندرويد – يعمل بدون إنترنت.
             حمّل ملف Taranim-v${{ env.VERSION }}.apk وثبّته.
+            Hymns-PC.zip: نسخة الكمبيوتر بدون إنترنت (ملف HTML واحد + الأيقونة + "Create desktop shortcut.bat" لعمل اختصار على سطح المكتب).
             Hymns-site.zip: ملفات الموقع نفسها لتركيبها على IIS.
           files: |
             out/Taranim-v${{ env.VERSION }}.apk
+            out/Hymns-PC.zip
             out/Hymns-site.zip
 
       - name: Keep only the newest APK release

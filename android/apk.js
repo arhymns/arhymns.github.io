@@ -22,7 +22,7 @@
     fsBtn.title = fs ? 'الخروج من ملء الشاشة' : 'ملء الشاشة';
     setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 120);
   }
-  window.apkExitFs = function () { if (fs) { setFs(false); return true; } if (!panel.hidden) { panel.hidden = true; return true; } return false; };
+  window.apkExitFs = function () { if (typeof rotMenu !== 'undefined' && !rotMenu.hidden) { rotMenu.hidden = true; return true; } if (!panel.hidden) { panel.hidden = true; return true; } if (fs) { setFs(false); return true; } return false; };
   window.apkFsState = function () { return fs; };
 
   /* ---------- floating buttons ---------- */
@@ -33,11 +33,18 @@
   var fontBtn = document.createElement('button'); fontBtn.textContent = 'Aa'; fontBtn.title = 'إعدادات الخط'; fontBtn.setAttribute('aria-label', 'إعدادات الخط');
   var ICON_ROT = '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M2 12a8 8 0 0 1 3-6M22 12a8 8 0 0 1-3 6M3 4l2 2-2.5 1.2M21 20l-2-2 2.5-1.2"/></svg>';
   var rotBtn = document.createElement('button'); rotBtn.className = 'apk-rot'; rotBtn.innerHTML = ICON_ROT; rotBtn.title = 'تدوير الشاشة (اضغط مطولاً للتدوير التلقائي)'; rotBtn.setAttribute('aria-label', 'تدوير الشاشة');
-  fab.appendChild(fsBtn); fab.appendChild(rotBtn); fab.appendChild(fontBtn); document.body.appendChild(fab);
+  var backBtn = document.createElement('button'); backBtn.className = 'apk-back'; backBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'; backBtn.title = 'رجوع'; backBtn.setAttribute('aria-label', 'رجوع');
+  fab.appendChild(backBtn); fab.appendChild(fsBtn); fab.appendChild(rotBtn); fab.appendChild(fontBtn); document.body.appendChild(fab);
   // rotation buttons also show during presentations
   var st = document.createElement('style');
-  st.textContent = 'html.apk-pres .apk-fab{display:flex!important;z-index:120}html.apk-pres .apk-fab button:not(.apk-rot){display:none}' +
-    '.apk-fab button.apk-rot.lock{box-shadow:0 0 0 2px #ffd77a,0 3px 10px rgba(0,0,0,.3)}';
+  st.textContent = 'html.apk-pres .apk-fab{display:flex!important;z-index:120}html.apk-pres .apk-fab button:not(.apk-rot):not(.apk-back){display:none}' +
+    '.apk-fab button.apk-rot.lock{box-shadow:0 0 0 2px #ffd77a,0 3px 10px rgba(0,0,0,.3)}.apk-fab button.apk-back.home{display:none}' +
+    '.apk-rotmenu{position:fixed;z-index:130;left:64px;display:flex;flex-direction:column;gap:6px;background:#fff;border-radius:14px;padding:8px;box-shadow:0 8px 28px rgba(0,0,0,.35);font:16px/1.3 "Naskh",sans-serif;direction:rtl}' +
+    '.apk-rotmenu button{border:1px solid #123a7a;background:#fff;color:#123a7a;border-radius:10px;padding:9px 14px;font:inherit;text-align:right;min-width:150px}' +
+    '.apk-rotmenu button.on{background:#123a7a;color:#fff}html.dark .apk-rotmenu{background:#1b2130}html.dark .apk-rotmenu button{background:#1b2130;color:#8fb4ff;border-color:#8fb4ff}html.dark .apk-rotmenu button.on{background:#8fb4ff;color:#111}' +
+    'html.apk-bw1 .st,html.apk-bw1 .p-slide{text-shadow:0 0 .7px currentColor}' +
+    'html.apk-bw2 .st,html.apk-bw2 .p-slide{font-weight:700}' +
+    'html.apk-bw3 .st,html.apk-bw3 .p-slide{font-weight:700;-webkit-text-stroke:.45px currentColor}';
   document.head.appendChild(st);
   var savedY = parseFloat(get('fabY', 'NaN')); if (!isNaN(savedY)) fab.style.bottom = Math.max(10, Math.min(window.innerHeight - 120, savedY)) + 'px';
 
@@ -54,26 +61,51 @@
   fontBtn.addEventListener('click', function (e) { if (moved) return; e.stopPropagation(); panel.hidden = !panel.hidden; panel.style.bottom = getComputedStyle(fab).bottom; sync(); });
 
   /* ---------- rotate the screen: tap = portrait/landscape, long press = automatic ---------- */
-  var rot = get('rot', '');
+  var rot = '';      // the app always opens on automatic rotation; a lock lasts only until the app is closed
   function setRot(m, tell) {
-    rot = m; put('rot', m); rotBtn.classList.toggle('lock', !!m);
+    rot = m; rotBtn.classList.toggle('lock', !!m);
     if (A.setOrientation) A.setOrientation(m);
     if (tell) showTip(m === 'land' ? 'عرض أفقي' : m === 'port' ? 'عرض رأسي' : 'تدوير تلقائي');
     setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 400);
   }
-  var lp = null, longDone = false;
-  rotBtn.addEventListener('touchstart', function () { longDone = false; lp = setTimeout(function () { longDone = true; setRot('', true); }, 600); }, { passive: true });
-  rotBtn.addEventListener('touchend', function () { clearTimeout(lp); });
-  rotBtn.addEventListener('touchmove', function () { clearTimeout(lp); }, { passive: true });
+  // every tap asks which way: upright, sideways or automatic
+  var rotMenu = document.createElement('div'); rotMenu.className = 'apk-rotmenu'; rotMenu.hidden = true;
+  rotMenu.innerHTML = '<button data-r="port">رأسي (طولي)</button><button data-r="land">أفقي (عرضي)</button><button data-r="">تدوير تلقائي</button>';
+  document.body.appendChild(rotMenu);
+  rotBtn.title = 'تدوير الشاشة';
   rotBtn.addEventListener('click', function (e) {
-    e.stopPropagation(); if (moved || longDone) return;
-    setRot(window.innerWidth > window.innerHeight ? 'port' : 'land', true);
+    e.stopPropagation(); if (moved) return;
+    if (!rotMenu.hidden) { rotMenu.hidden = true; return; }
+    panel.hidden = true;
+    rotMenu.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-r') === rot); });
+    var r = rotBtn.getBoundingClientRect();
+    rotMenu.style.top = Math.max(8, Math.min(window.innerHeight - 170, r.top - 40)) + 'px';
+    rotMenu.hidden = false;
   });
+  rotMenu.addEventListener('click', function (e) {
+    e.stopPropagation(); var b = e.target.closest('button'); if (!b) return;
+    rotMenu.hidden = true; setRot(b.getAttribute('data-r'), true);
+  });
+  document.addEventListener('click', function (e) { if (e.isTrusted && !rotMenu.hidden && !rotMenu.contains(e.target)) rotMenu.hidden = true; });
+
+  /* ---------- dedicated back button ---------- */
+  function atHome() { var v = $('vIndex'); return !presOpen() && v && !v.hidden && !(location.hash && location.hash.length > 1); }
+  function updBack() { backBtn.classList.toggle('home', atHome()); }
+  backBtn.addEventListener('click', function (e) {
+    e.stopPropagation(); if (moved) return;
+    if (!rotMenu.hidden) { rotMenu.hidden = true; return; }
+    if (!panel.hidden) { panel.hidden = true; return; }
+    if (presOpen()) { var x = $('pExit'); if (x) x.click(); return; }
+    var pk = $('picker'); if (pk && !pk.hidden) { var pc = $('pickClose'); if (pc) pc.click(); return; }
+    history.back();
+  });
+  window.addEventListener('popstate', function () { setTimeout(updBack, 50); });
+  window.addEventListener('hashchange', function () { setTimeout(updBack, 50); });
+  ['vIndex', 'vBook', 'vHymn', 'vSearch'].forEach(function (id) { var el = $(id); if (el && window.MutationObserver) new MutationObserver(updBack).observe(el, { attributes: true, attributeFilter: ['hidden'] }); });
 
   /* ---------- font panel ---------- */
   var O = {
-    fam: get('fam', ''), bold: get('bold', '0') === '1', lh: parseFloat(get('lh', '1.75')),
-    sh: get('sh', '0') === '1'
+    fam: get('fam', ''), bw: parseInt(get('bw', get('bold', '0') === '1' ? '2' : '0'), 10) || 0, lh: parseFloat(get('lh', '1.75'))
   };
   var panel = document.createElement('div'); panel.className = 'apk-panel'; panel.hidden = true;
   panel.innerHTML =
@@ -82,25 +114,25 @@
     '<div class="seg"><button data-sz="-1">− تصغير</button><button data-sz="1">+ تكبير</button></div>' +
     '<div class="row">نوع الخط</div>' +
     '<div class="seg"><button data-fam="">الأصلي</button><button data-fam="amiri" class="f-amiri">أميري</button><button data-fam="naskh">نسخ</button><button data-fam="sys" class="f-sys">خط الجهاز</button></div>' +
-    '<div class="row">سُمك الخط</div>' +
-    '<div class="seg"><button data-bold="0">عادي</button><button data-bold="1">عريض</button><button data-sh="1">أوضح</button></div>' +
+    '<div class="row">الخط العريض (Bold)</div>' +
+    '<div class="seg"><button data-bw="0">عادي</button><button data-bw="1">متوسط</button><button data-bw="2" style="font-weight:700">عريض</button><button data-bw="3" style="font-weight:700;-webkit-text-stroke:.5px currentColor">أعرض</button></div>' +
     '<div class="row">المسافة بين السطور</div>' +
     '<div class="seg"><button data-lh="1.45">ضيقة</button><button data-lh="1.75">عادية</button><button data-lh="2.1">واسعة</button><button data-lh="2.5">أوسع</button></div>' +
     '<button class="reset" data-reset>الرجوع للإعدادات الأصلية</button>';
   document.body.appendChild(panel);
   function apply() {
     ['amiri', 'naskh', 'sys'].forEach(function (f) { root.classList.toggle('apk-f-' + f, O.fam === f); });
-    root.classList.toggle('apk-bold', O.bold);
-    root.classList.toggle('apk-sh', O.sh);
+    root.classList.remove('apk-bold', 'apk-sh');
+    [1, 2, 3].forEach(function (n) { root.classList.toggle('apk-bw' + n, O.bw === n); });
     root.classList.toggle('apk-lh', O.lh !== 1.75); root.style.setProperty('--apk-lh', O.lh);
-    put('fam', O.fam); put('bold', O.bold ? '1' : '0'); put('sh', O.sh ? '1' : '0'); put('lh', O.lh);
+    put('fam', O.fam); put('bw', O.bw); put('bold', '0'); put('lh', O.lh);
     refit(); sync();
   }
   function sync() {
     if (panel.hidden) return;
     var on = function (sel, yes) { var b = panel.querySelector(sel); if (b) b.classList.toggle('on', yes); };
     panel.querySelectorAll('[data-fam]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-fam') === O.fam); });
-    on('[data-bold="0"]', !O.bold); on('[data-bold="1"]', O.bold); on('[data-sh]', O.sh);
+    panel.querySelectorAll('[data-bw]').forEach(function (b) { b.classList.toggle('on', +b.getAttribute('data-bw') === O.bw); });
     panel.querySelectorAll('[data-lh]').forEach(function (b) { b.classList.toggle('on', parseFloat(b.getAttribute('data-lh')) === O.lh); });
     var v = $('fsVal'); panel.querySelector('[data-size]').textContent = v && v.textContent ? ar(v.textContent) : '';
   }
@@ -113,10 +145,9 @@
     if (b.hasAttribute('data-x')) { panel.hidden = true; return; }
     if (b.hasAttribute('data-sz')) { stepSize(+b.getAttribute('data-sz')); setTimeout(sync, 60); return; }
     if (b.hasAttribute('data-fam')) O.fam = b.getAttribute('data-fam');
-    if (b.hasAttribute('data-bold')) O.bold = b.getAttribute('data-bold') === '1';
-    if (b.hasAttribute('data-sh')) O.sh = !O.sh;
+    if (b.hasAttribute('data-bw')) O.bw = +b.getAttribute('data-bw');
     if (b.hasAttribute('data-lh')) O.lh = parseFloat(b.getAttribute('data-lh'));
-    if (b.hasAttribute('data-reset')) { O = { fam: '', bold: false, lh: 1.75, sh: false }; try { localStorage.setItem('hy.fsAdj', '0'); } catch (x) { } listZoom = 1; put('lz', 1); applyListZoom(); }
+    if (b.hasAttribute('data-reset')) { O = { fam: '', bw: 0, lh: 1.75 }; try { localStorage.setItem('hy.fsAdj', '0'); } catch (x) { } listZoom = 1; put('lz', 1); applyListZoom(); }
     apply();
     if (b.hasAttribute('data-reset')) location.reload();
   });
@@ -158,8 +189,8 @@
 
   /* ---------- presentation mode: hide the floating buttons, keep the screen on ---------- */
   var pres = $('pres');
-  if (pres && window.MutationObserver) new MutationObserver(function () { root.classList.toggle('apk-pres', presOpen()); awake(); }).observe(pres, { attributes: true, attributeFilter: ['hidden'] });
+  if (pres && window.MutationObserver) new MutationObserver(function () { root.classList.toggle('apk-pres', presOpen()); awake(); updBack(); }).observe(pres, { attributes: true, attributeFilter: ['hidden'] });
 
-  apply();
-  if (rot) setRot(rot, false);
+  apply(); updBack();
+  setRot('', false);
 })();
